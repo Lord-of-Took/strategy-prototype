@@ -27,6 +27,10 @@ const ZONE_NAMES: Array[String] = [
 	"Правый фланг"
 ]
 
+enum StrikeType {
+	RANGED,
+	MELEE
+}
 
 # Конкретный отряд.
 # kind — общие неизменяемые характеристики типа.
@@ -485,7 +489,10 @@ func move_officer(destination: int) -> String:
 	return ""
 
 
-func perform_action(action: String, chosen_zone: int = -1) -> String:
+func perform_action(
+	action: String,
+	chosen_zone: int = -1
+) -> String:
 	if phase != PHASE_BATTLE:
 		return "Сейчас нельзя выполнить действие."
 
@@ -505,7 +512,10 @@ func perform_action(action: String, chosen_zone: int = -1) -> String:
 	if source_zone < LEFT or source_zone > RIGHT:
 		return "Выберите зону с собственным отрядом."
 
-	var source: SquadState = squad_at(officer.owner, source_zone)
+	var source: SquadState = squad_at(
+		officer.owner,
+		source_zone
+	)
 
 	if source == null:
 		return "В выбранной зоне нет собственного отряда."
@@ -516,26 +526,41 @@ func perform_action(action: String, chosen_zone: int = -1) -> String:
 		if target == null:
 			return "Нет допустимой цели для атаки."
 
-		_log("%s приказывает %s атаковать." % [officer.title, source.title])
+		_log(
+			"%s приказывает %s атаковать."
+			% [officer.title, source.title]
+		)
 
-		_strike(source, target, "Атака")
-
-		# Контратакует только исходный выживший отряд.
-		# Резерв еще не выставлен.
-		if target.strength > 0 and source.strength > 0:
-			_strike(target, source, "Контратака")
+		_resolve_attack(source, target)
 
 	else:
 		if reserve_squads(officer.owner).is_empty():
-			return "Отступление невозможно: в резерве нет другого отряда."
+			return (
+				"Отступление невозможно: "
+				+ "в резерве нет другого отряда."
+			)
 
-		_log("%s приказывает %s отступать." % [officer.title, source.title])
+		_log(
+			"%s приказывает %s отступать."
+			% [officer.title, source.title]
+		)
 
-		# Перед отступлением отвечает только отряд строго напротив.
-		var opposing: SquadState = squad_at(1 - source.owner, source.zone)
+		# При отступлении отвечает только отряд строго напротив.
+		# Переход к вражескому центру здесь не используется.
+		var opposing: SquadState = squad_at(
+			1 - source.owner,
+			source.zone
+		)
 
 		if opposing != null:
-			_strike(opposing, source, "Контратака перед отступлением")
+			# Нестрелковый противник пропустит удар
+			# внутри _strike().
+			_strike(
+				opposing,
+				source,
+				StrikeType.RANGED,
+				"Дальний бой — контратака перед отступлением"
+			)
 
 		if source.strength > 0:
 			var freed_zone: int = source.zone
@@ -543,18 +568,27 @@ func perform_action(action: String, chosen_zone: int = -1) -> String:
 			sector.zones[source.owner][freed_zone] = null
 			source.zone = RESERVE
 
-			_queue_vacancy(source.owner, freed_zone, source.id)
+			_queue_vacancy(
+				source.owner,
+				freed_zone,
+				source.id
+			)
 
 			_log(
 				"%s отступил в резерв. Численность: %d."
 				% [source.title, source.strength]
 			)
-		else:
-			_log("%s уничтожен до завершения отступления." % source.title)
 
+		else:
+			_log(
+				"%s уничтожен до завершения отступления."
+				% source.title
+			)
+
+	# Единственная точка завершения действия.
+	# Сначала замены, затем победа и переход хода.
 	_continue_resolution()
 	return ""
-
 
 func _attack_target(source: SquadState) -> SquadState:
 	var enemy: int = 1 - source.owner
@@ -571,9 +605,20 @@ func _attack_target(source: SquadState) -> SquadState:
 
 func _effective_attack_chance(
 	source: SquadState,
-	target: SquadState
+	target: SquadState,
+	strike_type: StrikeType
 ) -> float:
-	var chance: float = source.kind.attack_chance
+	var chance: float = 0.0
+
+	match strike_type:
+		StrikeType.RANGED:
+			chance = source.kind.ranged_attack_chance
+
+		StrikeType.MELEE:
+			chance = source.kind.melee_attack_chance
+
+		_:
+			return 0.0
 
 	var flank_attack: bool = (
 		source.zone != CENTER
@@ -589,19 +634,101 @@ func _effective_attack_chance(
 
 	return clampf(chance, 0.1, 1.0)
 
+func _resolve_exchange(
+	source: SquadState,
+	target: SquadState,
+	strike_type: StrikeType
+) -> void:
+	if source.strength <= 0 or target.strength <= 0:
+		return
+
+	var phase_name: String = ""
+
+	match strike_type:
+		StrikeType.RANGED:
+			phase_name = "Дальний бой"
+
+		StrikeType.MELEE:
+			phase_name = "Ближний бой"
+
+		_:
+			return
+
+	_log("Фаза: %s." % phase_name)
+
+	# Первый удар выполняет исходный инициатор действия.
+	_strike(
+		source,
+		target,
+		strike_type,
+		"%s — атака" % phase_name
+	)
+
+	# Отвечает только исходная выжившая цель.
+	# Если она уничтожена, резерв сюда не подставляется.
+	if target.strength > 0 and source.strength > 0:
+		_strike(
+			target,
+			source,
+			strike_type,
+			"%s — контратака" % phase_name
+		)
+
+func _resolve_attack(
+	source: SquadState,
+	target: SquadState
+) -> void:
+	_resolve_exchange(
+		source,
+		target,
+		StrikeType.RANGED
+	)
+
+	# Ближний бой возможен только между двумя
+	# исходными выжившими участниками.
+	if source.strength <= 0 or target.strength <= 0:
+		_log(
+			"Ближний бой не проводится: "
+			+ "один из исходных отрядов уничтожен."
+		)
+		return
+
+	_resolve_exchange(
+		source,
+		target,
+		StrikeType.MELEE
+	)
 
 func _strike(
 	source: SquadState,
 	target: SquadState,
+	strike_type: StrikeType,
 	description: String
 ) -> void:
 	if source.strength <= 0 or target.strength <= 0:
 		return
 
-	var chance: float = _effective_attack_chance(source, target)
+	# Эта проверка защищает модель независимо от того,
+	# откуда вызван удар: из атаки или из отступления.
+	if (
+		strike_type == StrikeType.RANGED
+		and not source.kind.is_ranged
+	):
+		_log(
+			"%s: %s пропускает дальний удар — "
+			% [description, source.title]
+			+ "отряд не является стрелковым."
+		)
+		return
 
-	# Число бросков фиксируется на начало конкретного удара.
-	# Для контратаки сюда уже попадет уменьшенная численность.
+	var chance: float = _effective_attack_chance(
+		source,
+		target,
+		strike_type
+	)
+
+	# Число бросков фиксируется на начало этого удара.
+	# Потери от предыдущих ударов уже учитываются.
 	var strikes: int = source.strength
 	var hits: int = 0
 
@@ -633,7 +760,6 @@ func _strike(
 
 	if target.strength == 0:
 		_destroy_squad(target)
-
 
 func _destroy_squad(squad: SquadState) -> void:
 	var old_zone: int = squad.zone

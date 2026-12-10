@@ -253,7 +253,7 @@ func _refresh_board() -> void:
 				model.setup_team() != team
 			)
 
-			zone_button.custom_minimum_size = Vector2(250, 116)
+			zone_button.custom_minimum_size = Vector2(250, 140)
 			zone_button.clip_text = true
 			_style_field_button(zone_button, team)
 
@@ -310,8 +310,14 @@ func _zone_text(team: int, zone: int) -> String:
 	else:
 		lines.append(
 			"%s | %s | Численность: %d"
-			% [squad.title, squad.kind.display_name, squad.strength]
+			% [
+				squad.title,
+				squad.kind.display_name,
+				squad.strength
+			]
 		)
+
+		lines.append(_squad_combat_text(squad))
 
 	if _hide_officers(team):
 		lines.append("Офицеры: скрыто")
@@ -529,11 +535,21 @@ func _build_replacement_controls() -> void:
 	)
 
 	for squad in candidates:
-		_add_button(
+		var button: Button = _add_button(
 			actions,
-			"%s — %s, численность %d"
-			% [squad.title, squad.kind.display_name, squad.strength],
+			"%s — %s, численность %d\n%s"
+			% [
+				squad.title,
+				squad.kind.display_name,
+				squad.strength,
+				_squad_combat_text(squad)
+			],
 			_choose_replacement.bind(squad.id)
+		)
+
+		button.tooltip_text = (
+			"Показаны базовые вероятности попадания. "
+			+ "Позиционные модификаторы применяются при ударе."
 		)
 
 
@@ -706,3 +722,25 @@ func _refresh_losses() -> void:
 		)
 
 	losses_label.text = "\n".join(lines)
+	
+func _squad_combat_text(
+	squad: BattleModel.SquadState
+) -> String:
+	var melee_percent: int = roundi(
+		squad.kind.melee_attack_chance * 100.0
+	)
+
+	if not squad.kind.is_ranged:
+		return (
+			"Ближний бой: %d%% | Дальний бой: —"
+			% melee_percent
+		)
+
+	var ranged_percent: int = roundi(
+		squad.kind.ranged_attack_chance * 100.0
+	)
+
+	return (
+		"Ближний бой: %d%% | Дальний бой: %d%%"
+		% [melee_percent, ranged_percent]
+	)

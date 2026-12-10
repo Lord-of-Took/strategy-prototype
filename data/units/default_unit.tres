@@ -4,4 +4,5 @@
 
 [resource]
 script = ExtResource("1_ka703")
+is_ranged = true
 metadata/_custom_type_script = "uid://e7cg58b3y4b6"
