@@ -1,8 +1,16 @@
 extends Control
 
 
-const DEFAULT_UNIT: UnitType = preload(
-	"res://data/units/default_unit.tres"
+const HAW_WARRIORS: UnitType = preload(
+	"res://data/units/haw_warriors.tres"
+)
+
+const HAW_SKIRMISHERS: UnitType = preload(
+	"res://data/units/haw_skirmishers.tres"
+)
+
+const HAW_MILITIAS: UnitType = preload(
+	"res://data/units/haw_militias.tres"
 )
 
 # 0 — случайный seed.
@@ -157,10 +165,21 @@ func _clear_children(parent: Node) -> void:
 
 
 func _restart() -> void:
-	model = BattleModel.new(DEFAULT_UNIT, battle_seed)
+	var starting_lineup: Array[UnitType] = [
+		HAW_WARRIORS,
+		HAW_WARRIORS,
+		HAW_SKIRMISHERS,
+		HAW_SKIRMISHERS,
+		HAW_MILITIAS,
+		HAW_MILITIAS
+	]
+
+	model = BattleModel.new(starting_lineup, battle_seed)
+
 	selected_kind = ""
 	selected_id = -1
 	notice = ""
+
 	_refresh()
 
 
@@ -256,6 +275,14 @@ func _refresh_board() -> void:
 			zone_button.custom_minimum_size = Vector2(250, 140)
 			zone_button.clip_text = true
 			_style_field_button(zone_button, team)
+			
+			var zone_squad: BattleModel.SquadState = model.squad_at(
+				team,
+				zone
+			)
+			
+			if zone_squad != null:
+				zone_button.tooltip_text = _squad_tooltip_text(zone_squad)
 
 		var reserve_button: Button = _add_button(
 			column,
@@ -268,6 +295,14 @@ func _refresh_board() -> void:
 		reserve_button.clip_text = true
 		_style_field_button(reserve_button, team)
 
+		var reserve_details: Array[String] = []
+
+		for reserve_squad in model.reserve_squads(team):
+			reserve_details.append(
+				_squad_tooltip_text(reserve_squad)
+			)
+
+		reserve_button.tooltip_text = "\n\n".join(reserve_details)
 
 func _style_field_button(button: Button, team: int) -> void:
 	var style: StyleBoxFlat = StyleBoxFlat.new()
@@ -454,11 +489,19 @@ func _build_setup_controls() -> void:
 		if selected_kind == "squad" and selected_id == squad.id:
 			marker = "✓ "
 
-		_add_button(
+		var squad_button: Button = _add_button(
 			squad_grid,
-			"%s%s (%d)" % [marker, squad.title, squad.strength],
+			"%s%s (%d)\n%s"
+			% [
+				marker,
+				squad.title,
+				squad.strength,
+				squad.kind.display_name
+			],
 			_select_piece.bind("squad", squad.id)
 		)
+		
+		squad_button.tooltip_text = _squad_tooltip_text(squad)
 
 	_add_label(actions, "Офицеры", 18)
 
@@ -547,10 +590,7 @@ func _build_replacement_controls() -> void:
 			_choose_replacement.bind(squad.id)
 		)
 
-		button.tooltip_text = (
-			"Показаны базовые вероятности попадания. "
-			+ "Позиционные модификаторы применяются при ударе."
-		)
+		button.tooltip_text = _squad_tooltip_text(squad)
 
 
 func _choose_replacement(squad_id: int) -> void:
@@ -744,3 +784,73 @@ func _squad_combat_text(
 		"Ближний бой: %d%% | Дальний бой: %d%%"
 		% [melee_percent, ranged_percent]
 	)
+
+func _squad_traits_text(
+	squad: BattleModel.SquadState
+) -> String:
+	var traits: Array[String] = []
+
+	if squad.kind.is_ranged:
+		traits.append("Стрелковый")
+
+	if squad.kind.is_evasive:
+		traits.append("Уклонение")
+
+	if squad.kind.is_noble:
+		traits.append("Благородный")
+
+	if squad.kind.is_retreat:
+		traits.append("Безопасное отступление")
+
+	if squad.kind.is_skirmisher:
+		traits.append("Застрельщик")
+
+	if traits.is_empty():
+		return "Свойства: нет"
+
+	return "Свойства: " + ", ".join(traits)
+
+func _squad_tooltip_text(
+	squad: BattleModel.SquadState
+) -> String:
+	var lines: Array[String] = []
+
+	lines.append(
+		"%s — %s"
+		% [squad.title, squad.kind.display_name]
+	)
+
+	lines.append("Численность: %d" % squad.strength)
+	lines.append(_squad_combat_text(squad))
+	lines.append(_squad_traits_text(squad))
+
+	lines.append(
+		"Показаны базовые вероятности попадания. "
+		+ "Итоговый шанс зависит от позиции и свойств цели."
+	)
+
+	if squad.kind.is_evasive:
+		lines.append(
+			"is_evasive: шанс попадания по отряду "
+			+ "при дальнем ударе уменьшается вдвое."
+		)
+
+	if squad.kind.is_noble:
+		lines.append(
+			"is_noble: в ближнем бою противник наносит "
+			+ "не больше ударов, чем текущая численность отряда."
+		)
+
+	if squad.kind.is_retreat:
+		lines.append(
+			"is_retreat: при отступлении отряд "
+			+ "не получает контратаку."
+		)
+
+	if squad.kind.is_skirmisher:
+		lines.append(
+			"is_skirmisher: при собственной атаке "
+			+ "отменяет ближний бой для обеих сторон."
+		)
+
+	return "\n".join(lines)

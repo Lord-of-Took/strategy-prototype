@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="UnitType" format=3 uid="uid://d0sibbwxwca35"]
+
+[ext_resource type="Script" uid="uid://e7cg58b3y4b6" path="res://scripts/unit_type.gd" id="1_srujh"]
+
+[resource]
+script = ExtResource("1_srujh")
+display_name = "Воители"
+initial_strength = 8
+ranged_attack_chance = 0.3
+is_ranged = true
+is_noble = true
+metadata/_custom_type_script = "uid://e7cg58b3y4b6"

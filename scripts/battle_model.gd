@@ -138,9 +138,23 @@ var replacement_excluded_id: int = -1
 var _vacancies: Array[Dictionary] = []
 
 
-func _init(template: UnitType, seed_value: int = 12345) -> void:
-	assert(template != null)
-	assert(template.initial_strength > 0)
+func _init(
+	starting_lineup: Array[UnitType],
+	seed_value: int = 12345
+) -> void:
+	assert(
+		starting_lineup.size() == STARTING_SQUADS,
+		"Стартовый состав должен содержать ровно %d отрядов."
+		% STARTING_SQUADS
+	)
+
+	for template in starting_lineup:
+		assert(template != null, "Не указан тип стартового отряда.")
+
+		assert(
+			template.initial_strength > 0,
+			"Начальная численность отряда должна быть положительной."
+		)
 
 	if seed_value == 0:
 		rng.randomize()
@@ -155,13 +169,16 @@ func _init(template: UnitType, seed_value: int = 12345) -> void:
 	for team in range(2):
 		var prefix: String = "А" if team == ATTACKER else "З"
 
-		for index in range(STARTING_SQUADS):
+		for index in range(starting_lineup.size()):
+			var template: UnitType = starting_lineup[index]
+
 			var squad: SquadState = SquadState.new(
 				team * 100 + index + 1,
 				team,
 				"%s-%d" % [prefix, index + 1],
 				template
 			)
+
 			players[team].squads.append(squad)
 
 		for index in range(STARTING_OFFICERS):
@@ -171,13 +188,13 @@ func _init(template: UnitType, seed_value: int = 12345) -> void:
 				"%s-О%d" % [prefix, index + 1],
 				rng.randi_range(1, 20)
 			)
+
 			players[team].officers.append(officer)
 
 		_assign_fixed_tie_ranks(team)
 
 	_log("Новый бой. Seed: %d." % used_seed)
 	_log("Защитник выполняет расстановку первым.")
-
 
 func _assign_fixed_tie_ranks(team: int) -> void:
 	var shuffled: Array[OfficerState] = []
@@ -552,7 +569,13 @@ func perform_action(
 			source.zone
 		)
 
-		if opposing != null:
+		if source.kind.is_retreat:
+			_log(
+				"%s: is_retreat — отступление без контратаки."
+				% source.title
+			)
+
+		elif opposing != null:
 			# Нестрелковый противник пропустит удар
 			# внутри _strike().
 			_strike(
@@ -602,6 +625,37 @@ func _attack_target(source: SquadState) -> SquadState:
 
 	return null
 
+func _effective_strike_count(
+	source: SquadState,
+	target: SquadState,
+	strike_type: StrikeType,
+	modifiers: Array[String]
+) -> int:
+	# Уничтоженный отряд не атакует.
+	# По уничтоженной цели удары не выполняются.
+	if source.strength <= 0 or target.strength <= 0:
+		return 0
+
+	# Базовое число бросков равно текущей численности
+	# атакующего отряда на начало конкретного удара.
+	var strikes: int = source.strength
+
+	# Все свойства, влияющие на число ударов,
+	# применяются в этом методе.
+	if (
+		strike_type == StrikeType.MELEE
+		and target.kind.is_noble
+	):
+		strikes = mini(strikes, target.strength)
+
+		modifiers.append(
+			"is_noble цели: не более %d ударов"
+			% target.strength
+		)
+
+	# Число бросков не может быть отрицательным.
+	# Это также защищает от будущих штрафов к числу ударов.
+	return maxi(0, strikes)
 
 func _effective_attack_chance(
 	source: SquadState,
@@ -631,6 +685,14 @@ func _effective_attack_chance(
 
 		if squad_at(target.owner, RIGHT) != null:
 			chance -= 0.1
+
+	# Уклонение уменьшает уже рассчитанный шанс.
+	# Повторно ограничивать его снизу значением 0.1 нельзя.
+	if (
+		strike_type == StrikeType.RANGED
+		and target.kind.is_evasive
+	):
+		chance *= 0.5
 
 	return clampf(chance, 0.1, 1.0)
 
@@ -678,11 +740,22 @@ func _resolve_attack(
 	source: SquadState,
 	target: SquadState
 ) -> void:
+	# Флаг принадлежит исходному инициатору действия.
+	var skip_melee: bool = source.kind.is_skirmisher
+
 	_resolve_exchange(
 		source,
 		target,
 		StrikeType.RANGED
 	)
+
+	if skip_melee:
+		_log(
+			"Ближний бой не проводится: "
+			+ "у инициатора %s включён is_skirmisher."
+			% source.title
+		)
+		return
 
 	# Ближний бой возможен только между двумя
 	# исходными выжившими участниками.
@@ -708,8 +781,7 @@ func _strike(
 	if source.strength <= 0 or target.strength <= 0:
 		return
 
-	# Эта проверка защищает модель независимо от того,
-	# откуда вызван удар: из атаки или из отступления.
+	# Нестрелковый отряд не выполняет дальний удар.
 	if (
 		strike_type == StrikeType.RANGED
 		and not source.kind.is_ranged
@@ -727,9 +799,25 @@ func _strike(
 		strike_type
 	)
 
-	# Число бросков фиксируется на начало этого удара.
-	# Потери от предыдущих ударов уже учитываются.
-	var strikes: int = source.strength
+	var modifiers: Array[String] = []
+
+	if (
+		strike_type == StrikeType.RANGED
+		and target.kind.is_evasive
+	):
+		modifiers.append(
+			"is_evasive цели: шанс попадания уменьшен вдвое"
+		)
+
+	# Число бросков рассчитывается один раз,
+	# непосредственно перед выполнением этого удара.
+	var strikes: int = _effective_strike_count(
+		source,
+		target,
+		strike_type,
+		modifiers
+	)
+
 	var hits: int = 0
 
 	for index in range(strikes):
@@ -744,18 +832,28 @@ func _strike(
 	if source.zone != CENTER and target.zone == CENTER:
 		flank_text = ", с фланга"
 
+	var modifiers_text: String = ""
+
+	if not modifiers.is_empty():
+		modifiers_text = " Модификаторы: %s." % "; ".join(modifiers)
+
 	_log(
-		"%s%s: %s → %s. Ударов: %d, шанс: %d%%, "
+		(
+			"%s%s: %s → %s. Ударов: %d, шанс: %.1f%%, "
+			+ "попаданий: %d, потерь: %d, осталось: %d.%s"
+		)
 		% [
 			description,
 			flank_text,
 			source.title,
 			target.title,
 			strikes,
-			roundi(chance * 100.0)
+			chance * 100.0,
+			hits,
+			actual_losses,
+			target.strength,
+			modifiers_text
 		]
-		+ "попаданий: %d, потерь: %d, осталось: %d."
-		% [hits, actual_losses, target.strength]
 	)
 
 	if target.strength == 0:

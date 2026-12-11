@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="UnitType" format=3 uid="uid://upxkkbrhk01c"]
+
+[ext_resource type="Script" uid="uid://e7cg58b3y4b6" path="res://scripts/unit_type.gd" id="1_vkklg"]
+
+[resource]
+script = ExtResource("1_vkklg")
+display_name = "Застрельщики"
+initial_strength = 6
+melee_attack_chance = 0.1
+is_ranged = true
+is_evasive = true
+is_retreat = true
+is_skirmisher = true
+metadata/_custom_type_script = "uid://e7cg58b3y4b6"

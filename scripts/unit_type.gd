@@ -14,3 +14,19 @@ var melee_attack_chance: float = 0.5
 var ranged_attack_chance: float = 0.5
 
 @export var is_ranged: bool = false
+
+# Вероятность попадания по этому отряду
+# при дальнем ударе уменьшается вдвое.
+@export var is_evasive: bool = false
+
+# В ближнем бою число ударов противника
+# ограничивается текущей численностью этого отряда.
+@export var is_noble: bool = false
+
+# При отступлении этот отряд
+# не получает ответный дальний удар.
+@export var is_retreat: bool = false
+
+# Если этот отряд инициирует атаку,
+# ближний бой не проводится для обеих сторон.
+@export var is_skirmisher: bool = false

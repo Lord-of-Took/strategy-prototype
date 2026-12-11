@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="UnitType" format=3 uid="uid://dgcay7hakie64"]
+
+[ext_resource type="Script" uid="uid://e7cg58b3y4b6" path="res://scripts/unit_type.gd" id="1_rx0y3"]
+
+[resource]
+script = ExtResource("1_rx0y3")
+display_name = "Ополчение"
+melee_attack_chance = 0.3
+ranged_attack_chance = 0.1
+metadata/_custom_type_script = "uid://e7cg58b3y4b6"
