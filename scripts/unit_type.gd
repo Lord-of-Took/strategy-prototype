@@ -13,6 +13,9 @@ var melee_attack_chance: float = 0.5
 @export_range(0.0, 1.0, 0.01)
 var ranged_attack_chance: float = 0.5
 
+@export_range(0.0, 1.0, 0.01)
+var armor_rating: float = 0.1
+
 @export var is_ranged: bool = false
 
 # Вероятность попадания по этому отряду

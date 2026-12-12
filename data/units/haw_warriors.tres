@@ -7,6 +7,7 @@ script = ExtResource("1_srujh")
 display_name = "Воители"
 initial_strength = 8
 ranged_attack_chance = 0.3
+armor_rating = 0.0
 is_ranged = true
 is_noble = true
 metadata/_custom_type_script = "uid://e7cg58b3y4b6"

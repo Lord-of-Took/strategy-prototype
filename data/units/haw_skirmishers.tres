@@ -7,6 +7,7 @@ script = ExtResource("1_vkklg")
 display_name = "Застрельщики"
 initial_strength = 6
 melee_attack_chance = 0.1
+armor_rating = 0.0
 is_ranged = true
 is_evasive = true
 is_retreat = true

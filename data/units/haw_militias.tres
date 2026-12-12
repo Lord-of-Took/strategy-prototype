@@ -7,4 +7,5 @@ script = ExtResource("1_rx0y3")
 display_name = "Ополчение"
 melee_attack_chance = 0.3
 ranged_attack_chance = 0.1
+armor_rating = 0.0
 metadata/_custom_type_script = "uid://e7cg58b3y4b6"

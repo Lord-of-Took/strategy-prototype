@@ -663,6 +663,7 @@ func _effective_attack_chance(
 	strike_type: StrikeType
 ) -> float:
 	var chance: float = 0.0
+	var armor: float = target.kind.armor_rating
 
 	match strike_type:
 		StrikeType.RANGED:
@@ -681,13 +682,15 @@ func _effective_attack_chance(
 
 	if target.zone == CENTER and not flank_attack:
 		if squad_at(target.owner, LEFT) != null:
-			chance -= 0.1
+			armor += 0.1
 
 		if squad_at(target.owner, RIGHT) != null:
-			chance -= 0.1
+			armor += 0.1
+
+	# Учитываем броню
+	chance -= armor
 
 	# Уклонение уменьшает уже рассчитанный шанс.
-	# Повторно ограничивать его снизу значением 0.1 нельзя.
 	if (
 		strike_type == StrikeType.RANGED
 		and target.kind.is_evasive
