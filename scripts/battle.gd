@@ -15,7 +15,7 @@ const HAW_MILITIAS: UnitType = preload(
 
 # 0 — случайный seed.
 # Любое другое значение — воспроизводимая последовательность.
-@export var battle_seed: int = 12345
+@export var battle_seed: int = 0
 
 var model: BattleModel
 
@@ -44,6 +44,10 @@ var log_view: RichTextLabel
 # Ключ — номер игрока.
 # Значение — VBoxContainer со списком его резерва.
 var reserve_lists: Dictionary = {}
+
+# Ключ — номер игрока.
+# Значение — контейнер действий под прокручиваемым резервом.
+var reserve_action_rows: Dictionary = {}
 
 # Ключ — Vector2i(team, zone).
 # Значение — строка приказов внутри соответствующей зоны.
@@ -258,6 +262,15 @@ func _build_reserve_column(
 	scroll.add_child(list)
 
 	reserve_lists[team] = list
+	
+	# Нижняя область находится вне ScrollContainer.
+	# Кнопка командующего останется видимой при прокрутке.
+	var reserve_actions: VBoxContainer = VBoxContainer.new()
+	reserve_actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reserve_actions.add_theme_constant_override("separation", 6)
+	column.add_child(reserve_actions)
+
+	reserve_action_rows[team] = reserve_actions
 
 func _add_label(
 	parent: Node,
@@ -519,7 +532,8 @@ func _build_zone_panel(
 	if squad != null:
 		card.tooltip_text = _squad_tooltip_text(squad)
 
-	# Эта строка предназначена для атаки и отступления.
+	# Приказы отряду и ожидание обычного офицера.
+	# Командующий ждёт через кнопку под своим резервом.
 	var order_row: HBoxContainer = HBoxContainer.new()
 	order_row.custom_minimum_size = Vector2(0, 30)
 	order_row.add_theme_constant_override("separation", 6)
@@ -932,6 +946,21 @@ func _sync_command_selection() -> void:
 func _refresh_actions() -> void:
 	_clear_children(actions)
 
+	# Убираем действия предыдущего командующего.
+	# Нужная кнопка будет создана заново ниже.
+	for team in [
+		BattleModel.ATTACKER,
+		BattleModel.DEFENDER
+	]:
+		if not reserve_action_rows.has(team):
+			continue
+
+		var reserve_actions: VBoxContainer = (
+			reserve_action_rows[team] as VBoxContainer
+		)
+
+		_clear_children(reserve_actions)
+
 	match model.phase:
 		BattleModel.PHASE_DEFENDER_SETUP, BattleModel.PHASE_ATTACKER_SETUP:
 			_build_setup_controls()
@@ -948,7 +977,6 @@ func _refresh_actions() -> void:
 				"Бой завершен. Для повторного запуска "
 				+ "нажмите «Новый бой»."
 			)
-
 
 func _build_setup_controls() -> void:
 	var team: int = model.setup_team()
@@ -1056,13 +1084,33 @@ func _build_setup_controls() -> void:
 func _build_commander_controls(
 	officer: BattleModel.OfficerState
 ) -> void:
+	# Ожидание относится к командующему, а не к выбранному
+	# отряду. Поэтому создаём кнопку до любых ранних return.
+	if reserve_action_rows.has(officer.owner):
+		var reserve_actions: VBoxContainer = (
+			reserve_action_rows[officer.owner] as VBoxContainer
+		)
+
+		var wait_button: Button = _add_wait_button(
+			reserve_actions
+		)
+
+		wait_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wait_button.custom_minimum_size = Vector2(0, 36)
+		wait_button.tooltip_text = (
+			"Пропустить текущий ход командующего. "
+			+ "Выбирать отряд не требуется."
+		)
+
 	if selected_command_squad_id == -1:
 		_add_label(
 			actions,
 			"%s — командующий. "
 			% officer.title
 			+ "Нажмите собственный отряд, "
-			+ "чтобы выбрать его для приказа.",
+			+ "чтобы выбрать его для приказа. "
+			+ "Для пропуска хода нажмите «Ждать» "
+			+ "под своим резервом.",
 			16
 		)
 		return
@@ -1081,7 +1129,8 @@ func _build_commander_controls(
 			"Выбран %s в резерве. "
 			% squad.title
 			+ "Для атаки или отступления выберите "
-			+ "собственный отряд на поле.",
+			+ "собственный отряд на поле. "
+			+ "Ожидание доступно под своим резервом.",
 			16
 		)
 		return
@@ -1091,16 +1140,23 @@ func _build_commander_controls(
 		"Командующий выбрал %s. "
 		% squad.title
 		+ "Кнопки приказов находятся у этого отряда. "
-		+ "Нажатие на другой собственный отряд меняет выбор.",
+		+ "Нажатие на другой собственный отряд меняет выбор. "
+		+ "Кнопка «Ждать» находится под своим резервом.",
 		16
 	)
 
+	# show_wait остаётся false:
+	# командующий ждёт через кнопку под резервом.
 	_show_zone_orders(
 		officer.owner,
 		squad.zone
 	)
 
-func _show_zone_orders(team: int, zone: int) -> void:
+func _show_zone_orders(
+	team: int,
+	zone: int,
+	show_wait: bool = false
+) -> void:
 	var key: Vector2i = Vector2i(team, zone)
 
 	if not zone_order_rows.has(key):
@@ -1109,13 +1165,22 @@ func _show_zone_orders(team: int, zone: int) -> void:
 	var row: HBoxContainer = zone_order_rows[key] as HBoxContainer
 	_clear_children(row)
 
-	var squad: BattleModel.SquadState = model.squad_at(team, zone)
+	var squad: BattleModel.SquadState = model.squad_at(
+		team,
+		zone
+	)
 
-	if squad == null:
+	# Обычный офицер может ждать даже без отряда.
+	# Командующему локальные приказы без отряда не нужны.
+	if squad == null and not show_wait:
 		return
 
-	var attack_disabled: bool = not _has_attack_target(team, zone)
-	var retreat_disabled: bool = model.reserve_squads(team).is_empty()
+	var attack_disabled: bool = true
+	var retreat_disabled: bool = true
+
+	if squad != null:
+		attack_disabled = not _has_attack_target(team, zone)
+		retreat_disabled = model.reserve_squads(team).is_empty()
 
 	if team == BattleModel.ATTACKER:
 		_add_local_order_button(
@@ -1127,6 +1192,10 @@ func _show_zone_orders(team: int, zone: int) -> void:
 		)
 
 		_add_horizontal_spacer(row)
+
+		if show_wait:
+			_add_wait_button(row)
+			_add_horizontal_spacer(row)
 
 		_add_local_order_button(
 			row,
@@ -1147,6 +1216,10 @@ func _show_zone_orders(team: int, zone: int) -> void:
 
 		_add_horizontal_spacer(row)
 
+		if show_wait:
+			_add_wait_button(row)
+			_add_horizontal_spacer(row)
+
 		_add_local_order_button(
 			row,
 			"Отступить →",
@@ -1155,6 +1228,28 @@ func _show_zone_orders(team: int, zone: int) -> void:
 			retreat_disabled
 		)
 
+func _add_wait_button(parent: Node) -> Button:
+	var button: Button = _add_button(
+		parent,
+		"Ждать",
+		_on_wait_pressed
+	)
+
+	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	button.custom_minimum_size = Vector2(100, 30)
+	button.add_theme_font_size_override("font_size", 14)
+
+	button.tooltip_text = (
+		"Пропустить текущий ход офицера. "
+		+ "Отряды и офицеры остаются на своих местах."
+	)
+
+	return button
+
+
+func _on_wait_pressed() -> void:
+	# Зона для ожидания не используется.
+	_do_action("wait", BattleModel.RESERVE)
 
 func _add_local_order_button(
 	parent: HBoxContainer,
@@ -1175,14 +1270,27 @@ func _add_local_order_button(
 	button.custom_minimum_size = Vector2(128, 30)
 	button.add_theme_font_size_override("font_size", 14)
 
+	var officer: BattleModel.OfficerState = model.current_officer()
+	var has_source: bool = false
+
+	if officer != null:
+		has_source = model.squad_at(
+			officer.owner,
+			zone
+		) != null
+
 	if action == "attack":
-		if disabled:
+		if not has_source:
+			button.tooltip_text = "В зоне нет собственного отряда."
+		elif disabled:
 			button.tooltip_text = "Нет допустимой цели для атаки."
 		else:
 			button.tooltip_text = "Отдать приказ атаковать."
 
 	elif action == "retreat":
-		if disabled:
+		if not has_source:
+			button.tooltip_text = "В зоне нет собственного отряда."
+		elif disabled:
 			button.tooltip_text = (
 				"Отступление невозможно: "
 				+ "в резерве нет другого отряда."
@@ -1192,7 +1300,6 @@ func _add_local_order_button(
 				"Отступить и выбрать другой отряд "
 				+ "из резерва на замену."
 			)
-
 
 func _add_horizontal_spacer(parent: HBoxContainer) -> void:
 	var spacer: Control = Control.new()
@@ -1302,9 +1409,18 @@ func _build_battle_controls() -> void:
 		actions,
 		"%s: приказы находятся в его зоне. "
 		% officer.title
+		+ "«Ждать» пропускает текущий ход. "
 		+ "Кнопки перехода расположены в соседних зонах "
 		+ "и перемещают только офицера.",
 		16
+	)
+
+	# Показываем строку действий даже в пустой зоне:
+	# ожидание не требует наличия отряда.
+	_show_zone_orders(
+		officer.owner,
+		officer.zone,
+		true
 	)
 
 	var squad: BattleModel.SquadState = model.squad_at(
@@ -1312,16 +1428,11 @@ func _build_battle_controls() -> void:
 		officer.zone
 	)
 
-	if squad != null:
-		_show_zone_orders(
-			officer.owner,
-			officer.zone
-		)
-	else:
+	if squad == null:
 		_add_label(
 			actions,
 			"В зоне активного офицера нет отряда. "
-			+ "Доступно перемещение офицера.",
+			+ "Доступны ожидание и перемещение офицера.",
 			15
 		)
 

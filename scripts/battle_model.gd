@@ -513,13 +513,37 @@ func perform_action(
 	if phase != PHASE_BATTLE:
 		return "Сейчас нельзя выполнить действие."
 
-	if action != "attack" and action != "retreat":
+	if (
+		action != "attack"
+		and action != "retreat"
+		and action != "wait"
+	):
 		return "Неизвестное действие."
 
 	var officer: OfficerState = current_officer()
 
 	if officer == null:
 		return "Нет активного офицера."
+
+	# Ожидание относится к самому офицеру.
+	# Для него не требуется выбирать зону или отряд.
+	if action == "wait":
+		var role: String = "Офицер"
+
+		if officer.is_commander:
+			role = "Командующий"
+
+		_log(
+			"%s %s (%s) ждёт и пропускает ход."
+			% [
+				role,
+				officer.title,
+				players[officer.owner].title
+			]
+		)
+
+		_continue_resolution()
+		return ""
 
 	var source_zone: int = officer.zone
 
