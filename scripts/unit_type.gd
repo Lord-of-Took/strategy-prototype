@@ -18,6 +18,8 @@ var armor_rating: float = 0.1
 
 @export var is_ranged: bool = false
 
+@export var is_mounted: bool = false
+
 # Вероятность попадания по этому отряду
 # при дальнем ударе уменьшается вдвое.
 @export var is_evasive: bool = false

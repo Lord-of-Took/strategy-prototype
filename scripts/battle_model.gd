@@ -783,11 +783,20 @@ func _strike(
 ) -> void:
 	if source.strength <= 0 or target.strength <= 0:
 		return
+		
+	var is_ranged = source.kind.is_ranged
+	var is_mounted = source.kind.is_mounted and not is_ranged
+	
+	var _strike_type = strike_type
+	
+	if (is_mounted):
+		_strike_type = StrikeType.MELEE
 
 	# Нестрелковый отряд не выполняет дальний удар.
 	if (
-		strike_type == StrikeType.RANGED
-		and not source.kind.is_ranged
+		_strike_type == StrikeType.RANGED
+		and not is_ranged
+		and not is_mounted
 	):
 		_log(
 			"%s: %s пропускает дальний удар — "
@@ -796,16 +805,28 @@ func _strike(
 		)
 		return
 
+	# Кавалерийский отряд пропускает фазу ближнего боя.
+	if (
+		strike_type == StrikeType.MELEE
+		and is_mounted
+	):
+		_log(
+			"%s: %s пропускает ближний удар — "
+			% [description, source.title]
+			+ "отряд уже совершил рукопашную атаку ранее."
+		)
+		return
+
 	var chance: float = _effective_attack_chance(
 		source,
 		target,
-		strike_type
+		_strike_type
 	)
 
 	var modifiers: Array[String] = []
 
 	if (
-		strike_type == StrikeType.RANGED
+		_strike_type == StrikeType.RANGED
 		and target.kind.is_evasive
 	):
 		modifiers.append(
@@ -817,7 +838,7 @@ func _strike(
 	var strikes: int = _effective_strike_count(
 		source,
 		target,
-		strike_type,
+		_strike_type,
 		modifiers
 	)
 

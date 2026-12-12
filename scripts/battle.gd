@@ -2,15 +2,15 @@ extends Control
 
 
 const HAW_WARRIORS: UnitType = preload(
-	"res://data/units/haw_warriors.tres"
+	"res://data/units/hawaii/haw_warriors.tres"
 )
 
 const HAW_SKIRMISHERS: UnitType = preload(
-	"res://data/units/haw_skirmishers.tres"
+	"res://data/units/hawaii/haw_skirmishers.tres"
 )
 
 const HAW_MILITIAS: UnitType = preload(
-	"res://data/units/haw_militias.tres"
+	"res://data/units/hawaii/haw_militias.tres"
 )
 
 # 0 — случайный seed.
