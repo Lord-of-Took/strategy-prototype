@@ -19,17 +19,39 @@ const HAW_MILITIAS: UnitType = preload(
 
 var model: BattleModel
 
+# Выбор объекта во время расстановки.
 var selected_kind: String = ""
 var selected_id: int = -1
+
+# Отдельный выбор отряда для приказа командующего.
+# Его нельзя смешивать с выбором объекта расстановки.
+var selected_command_squad_id: int = -1
+
 var notice: String = ""
 
 var status_label: Label
 var notice_label: Label
+
 var board: HBoxContainer
+
+var controls_panel: PanelContainer
 var actions: VBoxContainer
+
 var order_label: Label
 var losses_label: Label
 var log_view: RichTextLabel
+
+# Ключ — номер игрока.
+# Значение — VBoxContainer со списком его резерва.
+var reserve_lists: Dictionary = {}
+
+# Ключ — Vector2i(team, zone).
+# Значение — строка приказов внутри соответствующей зоны.
+var zone_order_rows: Dictionary = {}
+
+# Ключ — Vector2i(team, zone).
+# Значение — строка перемещения внутри соответствующей зоны.
+var zone_move_rows: Dictionary = {}
 
 
 func _ready() -> void:
@@ -44,12 +66,16 @@ func _build_interface() -> void:
 
 	var background: ColorRect = ColorRect.new()
 	background.color = Color("#111722")
-	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.set_anchors_and_offsets_preset(
+		Control.PRESET_FULL_RECT
+	)
 	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(background)
 
 	var margin: MarginContainer = MarginContainer.new()
-	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(
+		Control.PRESET_FULL_RECT
+	)
 	margin.add_theme_constant_override("margin_left", 18)
 	margin.add_theme_constant_override("margin_right", 18)
 	margin.add_theme_constant_override("margin_top", 14)
@@ -57,10 +83,12 @@ func _build_interface() -> void:
 	add_child(margin)
 
 	var root: VBoxContainer = VBoxContainer.new()
-	root.add_theme_constant_override("separation", 10)
+	root.add_theme_constant_override("separation", 8)
 	margin.add_child(root)
 
+	# Верхняя строка.
 	var header: HBoxContainer = HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
 	root.add_child(header)
 
 	var title: Label = _add_label(
@@ -70,65 +98,166 @@ func _build_interface() -> void:
 	)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
-	_add_button(header, "Новый бой", _restart)
+	var restart_button: Button = _add_button(
+		header,
+		"Новый бой",
+		_restart
+	)
+	restart_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	restart_button.custom_minimum_size = Vector2(150, 34)
 
 	status_label = _add_label(root, "", 18)
+
 	notice_label = _add_label(root, "", 16)
 	notice_label.add_theme_color_override(
 		"font_color",
 		Color("#ffd080")
 	)
+	notice_label.visible = false
 
+	# Основная область:
+	# резерв Атакующего — поле — резерв Защитника.
 	var main: HBoxContainer = HBoxContainer.new()
+	main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	main.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	main.add_theme_constant_override("separation", 18)
+	main.add_theme_constant_override("separation", 14)
 	root.add_child(main)
 
-	var field_column: VBoxContainer = VBoxContainer.new()
-	field_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	field_column.size_flags_stretch_ratio = 1.8
-	field_column.add_theme_constant_override("separation", 10)
-	main.add_child(field_column)
+	_build_reserve_column(main, BattleModel.ATTACKER)
 
 	board = HBoxContainer.new()
 	board.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	board.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	board.add_theme_constant_override("separation", 14)
-	field_column.add_child(board)
+	main.add_child(board)
 
-	order_label = _add_label(field_column, "", 15)
-	losses_label = _add_label(field_column, "", 15)
+	_build_reserve_column(main, BattleModel.DEFENDER)
 
-	var sidebar: VBoxContainer = VBoxContainer.new()
-	sidebar.custom_minimum_size = Vector2(390, 0)
-	sidebar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sidebar.size_flags_stretch_ratio = 1.0
-	sidebar.add_theme_constant_override("separation", 8)
-	main.add_child(sidebar)
-
-	_add_label(sidebar, "УПРАВЛЕНИЕ", 20)
-
-	var action_scroll: ScrollContainer = ScrollContainer.new()
-	action_scroll.custom_minimum_size = Vector2(0, 300)
-	action_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	action_scroll.size_flags_stretch_ratio = 1.0
-	action_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sidebar.add_child(action_scroll)
+	# Здесь остаются только расстановка и текстовые подсказки.
+	# Боевые кнопки будут находиться на поле.
+	controls_panel = PanelContainer.new()
+	controls_panel.add_theme_stylebox_override(
+		"panel",
+		_make_panel_style(
+			Color("#192331"),
+			Color("#3a485a")
+		)
+	)
+	root.add_child(controls_panel)
 
 	actions = VBoxContainer.new()
 	actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_theme_constant_override("separation", 7)
-	action_scroll.add_child(actions)
+	actions.add_theme_constant_override("separation", 6)
+	controls_panel.add_child(actions)
 
-	_add_label(sidebar, "ЖУРНАЛ", 20)
+	order_label = _add_label(root, "", 15)
+	losses_label = _add_label(root, "", 14)
+
+	# Журнал располагается внизу, по центру.
+	var log_center: CenterContainer = CenterContainer.new()
+	log_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.add_child(log_center)
+
+	var log_panel: PanelContainer = PanelContainer.new()
+	log_panel.custom_minimum_size = Vector2(1200, 154)
+	log_panel.add_theme_stylebox_override(
+		"panel",
+		_make_panel_style(
+			Color("#151e2b"),
+			Color("#3a485a")
+		)
+	)
+	log_center.add_child(log_panel)
+
+	var log_column: VBoxContainer = VBoxContainer.new()
+	log_column.add_theme_constant_override("separation", 4)
+	log_panel.add_child(log_column)
+
+	var log_title: Label = _add_label(
+		log_column,
+		"ЖУРНАЛ",
+		18
+	)
+	log_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	log_view = RichTextLabel.new()
 	log_view.bbcode_enabled = false
 	log_view.scroll_following = true
+	log_view.custom_minimum_size = Vector2(0, 108)
+	log_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	log_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	log_view.size_flags_stretch_ratio = 1.0
-	log_view.custom_minimum_size = Vector2(0, 180)
-	sidebar.add_child(log_view)
+	log_column.add_child(log_view)
 
+func _make_panel_style(
+	background_color: Color,
+	border_color: Color,
+	border_width: int = 1
+) -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+
+	style.bg_color = background_color
+	style.border_color = border_color
+	style.set_border_width_all(border_width)
+	style.set_corner_radius_all(7)
+
+	style.content_margin_left = 8
+	style.content_margin_right = 8
+	style.content_margin_top = 8
+	style.content_margin_bottom = 8
+
+	return style
+
+
+func _build_reserve_column(
+	parent: HBoxContainer,
+	team: int
+) -> void:
+	var panel: PanelContainer = PanelContainer.new()
+	panel.custom_minimum_size = Vector2(250, 0)
+	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+	var border_color: Color = Color("#5e99c7")
+
+	if team == BattleModel.DEFENDER:
+		border_color = Color("#c49b67")
+
+	panel.add_theme_stylebox_override(
+		"panel",
+		_make_panel_style(
+			Color("#18212e"),
+			border_color
+		)
+	)
+	parent.add_child(panel)
+
+	var column: VBoxContainer = VBoxContainer.new()
+	column.add_theme_constant_override("separation", 8)
+	panel.add_child(column)
+
+	var heading_text: String = "РЕЗЕРВ\nАТАКУЮЩЕГО"
+
+	if team == BattleModel.DEFENDER:
+		heading_text = "РЕЗЕРВ\nЗАЩИТНИКА"
+
+	var heading: Label = _add_label(
+		column,
+		heading_text,
+		19
+	)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	column.add_child(scroll)
+
+	var list: VBoxContainer = VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 7)
+	scroll.add_child(list)
+
+	reserve_lists[team] = list
 
 func _add_label(
 	parent: Node,
@@ -178,21 +307,35 @@ func _restart() -> void:
 
 	selected_kind = ""
 	selected_id = -1
+	selected_command_squad_id = -1
 	notice = ""
 
 	_refresh()
 
 
 func _refresh() -> void:
-	status_label.text = _status_text()
-	notice_label.text = notice
+	_sync_command_selection()
 
+	status_label.text = _status_text()
+
+	notice_label.text = notice
+	notice_label.visible = not notice.is_empty()
+
+	# Сначала создаются зоны и строки для кнопок.
 	_refresh_board()
+
+	# Затем в созданные строки добавляются доступные действия.
 	_refresh_actions()
+
 	_refresh_order()
 	_refresh_losses()
 
-	log_view.text = "\n".join(model.journal)
+	var journal_text: String = "\n".join(model.journal)
+
+	# Простой выбор отряда не должен заново присваивать
+	# текст журнала и сбивать его прокрутку.
+	if log_view.text != journal_text:
+		log_view.text = journal_text
 
 
 func _status_text() -> String:
@@ -251,9 +394,18 @@ func _status_text() -> String:
 func _refresh_board() -> void:
 	_clear_children(board)
 
-	for team in range(2):
+	zone_order_rows.clear()
+	zone_move_rows.clear()
+
+	# Порядок задан явно:
+	# Атакующий всегда слева, Защитник всегда справа.
+	for team in [
+		BattleModel.ATTACKER,
+		BattleModel.DEFENDER
+	]:
 		var column: VBoxContainer = VBoxContainer.new()
 		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		column.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		column.add_theme_constant_override("separation", 8)
 		board.add_child(column)
 
@@ -262,73 +414,195 @@ func _refresh_board() -> void:
 			model.players[team].title.to_upper(),
 			21
 		)
+		heading.custom_minimum_size = Vector2(0, 28)
 		heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 		for zone in range(3):
-			var zone_button: Button = _add_button(
-				column,
-				_zone_text(team, zone),
-				_on_zone_clicked.bind(team, zone),
-				model.setup_team() != team
-			)
+			_build_zone_panel(column, team, zone)
 
-			zone_button.custom_minimum_size = Vector2(250, 140)
-			zone_button.clip_text = true
-			_style_field_button(zone_button, team)
-			
-			var zone_squad: BattleModel.SquadState = model.squad_at(
-				team,
-				zone
-			)
-			
-			if zone_squad != null:
-				zone_button.tooltip_text = _squad_tooltip_text(zone_squad)
+	_refresh_reserve(BattleModel.ATTACKER)
+	_refresh_reserve(BattleModel.DEFENDER)
 
-		var reserve_button: Button = _add_button(
-			column,
-			_reserve_text(team),
-			_on_zone_clicked.bind(team, BattleModel.RESERVE),
-			model.setup_team() != team
+func _build_zone_panel(
+	parent: VBoxContainer,
+	team: int,
+	zone: int
+) -> void:
+	var squad: BattleModel.SquadState = model.squad_at(
+		team,
+		zone
+	)
+
+	var commander: BattleModel.OfficerState = _active_commander()
+	var active_officer: BattleModel.OfficerState = model.current_officer()
+
+	var highlighted: bool = false
+
+	# Выделение зоны обычного активного офицера.
+	if (
+		model.phase == BattleModel.PHASE_BATTLE
+		and active_officer != null
+		and not active_officer.is_commander
+		and active_officer.owner == team
+		and active_officer.zone == zone
+	):
+		highlighted = true
+
+	# Выделение выбранного командующим отряда.
+	if (
+		commander != null
+		and commander.owner == team
+		and squad != null
+		and squad.id == selected_command_squad_id
+	):
+		highlighted = true
+
+	# Выделение зоны обязательной замены.
+	if (
+		model.phase == BattleModel.PHASE_REPLACEMENT
+		and model.replacement_team == team
+		and model.replacement_zone == zone
+	):
+		highlighted = true
+
+	var background_color: Color = Color("#182a3a")
+	var border_color: Color = Color("#5e99c7")
+
+	if team == BattleModel.DEFENDER:
+		background_color = Color("#30271f")
+		border_color = Color("#c49b67")
+
+	var border_width: int = 1
+
+	if highlighted:
+		border_color = Color("#ffe39a")
+		border_width = 3
+
+	var panel: PanelContainer = PanelContainer.new()
+	panel.custom_minimum_size = Vector2(0, 180)
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override(
+		"panel",
+		_make_panel_style(
+			background_color,
+			border_color,
+			border_width
 		)
+	)
+	parent.add_child(panel)
 
-		reserve_button.custom_minimum_size = Vector2(250, 165)
-		reserve_button.clip_text = true
-		_style_field_button(reserve_button, team)
+	var content: VBoxContainer = VBoxContainer.new()
+	content.add_theme_constant_override("separation", 4)
+	panel.add_child(content)
 
-		var reserve_details: Array[String] = []
+	var clickable: bool = model.setup_team() == team
 
-		for reserve_squad in model.reserve_squads(team):
-			reserve_details.append(
-				_squad_tooltip_text(reserve_squad)
-			)
+	if (
+		commander != null
+		and commander.owner == team
+		and squad != null
+	):
+		clickable = true
 
-		reserve_button.tooltip_text = "\n\n".join(reserve_details)
+	var card: Button = _add_button(
+		content,
+		_zone_text(team, zone),
+		_on_field_card_clicked.bind(team, zone),
+		not clickable
+	)
+	card.custom_minimum_size = Vector2(0, 96)
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	card.clip_text = true
+	_style_field_button(card, team)
+
+	if squad != null:
+		card.tooltip_text = _squad_tooltip_text(squad)
+
+	# Эта строка предназначена для атаки и отступления.
+	var order_row: HBoxContainer = HBoxContainer.new()
+	order_row.custom_minimum_size = Vector2(0, 30)
+	order_row.add_theme_constant_override("separation", 6)
+	content.add_child(order_row)
+
+	# Эта строка предназначена для перемещения
+	# офицера В ЭТУ зону.
+	var move_row: HBoxContainer = HBoxContainer.new()
+	move_row.custom_minimum_size = Vector2(0, 30)
+	move_row.add_theme_constant_override("separation", 6)
+	content.add_child(move_row)
+
+	var key: Vector2i = Vector2i(team, zone)
+
+	zone_order_rows[key] = order_row
+	zone_move_rows[key] = move_row
+
+func _on_field_card_clicked(team: int, zone: int) -> void:
+	if model.is_setup():
+		_on_zone_clicked(team, zone)
+		return
+
+	var commander: BattleModel.OfficerState = _active_commander()
+
+	if commander == null:
+		return
+
+	if commander.owner != team:
+		return
+
+	var squad: BattleModel.SquadState = model.squad_at(
+		team,
+		zone
+	)
+
+	if squad == null:
+		return
+
+	_select_command_squad(team, squad.id)
 
 func _style_field_button(button: Button, team: int) -> void:
-	var style: StyleBoxFlat = StyleBoxFlat.new()
+	var background_color: Color = Color("#20364b")
+	var border_color: Color = Color("#5e99c7")
 
-	if team == BattleModel.ATTACKER:
-		style.bg_color = Color("#20364b")
-		style.border_color = Color("#5e99c7")
-	else:
-		style.bg_color = Color("#3d3027")
-		style.border_color = Color("#c49b67")
+	if team == BattleModel.DEFENDER:
+		background_color = Color("#3d3027")
+		border_color = Color("#c49b67")
 
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(7)
-	style.content_margin_left = 10
-	style.content_margin_right = 10
-	style.content_margin_top = 8
-	style.content_margin_bottom = 8
+	var normal: StyleBoxFlat = _make_panel_style(
+		background_color,
+		border_color
+	)
 
-	button.add_theme_stylebox_override("normal", style)
-	button.add_theme_stylebox_override("disabled", style)
-	button.add_theme_color_override("font_color", Color("#f0f3f8"))
+	var hover: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
+	hover.bg_color = background_color.lightened(0.12)
+
+	var pressed: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = background_color.lightened(0.08)
+	pressed.border_color = Color("#ffe39a")
+	pressed.set_border_width_all(2)
+
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("disabled", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	button.add_theme_stylebox_override("hover_pressed", pressed)
+
+	button.add_theme_color_override(
+		"font_color",
+		Color("#f0f3f8")
+	)
 	button.add_theme_color_override(
 		"font_disabled_color",
 		Color("#f0f3f8")
 	)
-
+	button.add_theme_color_override(
+		"font_hover_color",
+		Color("#ffffff")
+	)
+	button.add_theme_color_override(
+		"font_pressed_color",
+		Color("#ffffff")
+	)
 
 func _hide_officers(team: int) -> bool:
 	return model.is_setup() and team != model.setup_team()
@@ -381,55 +655,196 @@ func _zone_text(team: int, zone: int) -> String:
 	return "\n".join(lines)
 
 
-func _reserve_text(team: int) -> String:
-	var lines: Array[String] = ["РЕЗЕРВ"]
-	var entries: Array[String] = []
+func _refresh_reserve(team: int) -> void:
+	var list: VBoxContainer = reserve_lists[team] as VBoxContainer
+	_clear_children(list)
 
-	for squad in model.reserve_squads(team):
-		entries.append("%s:%d" % [squad.title, squad.strength])
+	var own_setup: bool = model.setup_team() == team
+	var commander: BattleModel.OfficerState = _active_commander()
 
-	if entries.is_empty():
-		lines.append("Отряды: —")
-	else:
-		# По три отряда в строке, чтобы резерв помещался в поле.
-		for start in range(0, entries.size(), 3):
-			var row: Array[String] = []
+	# Во время расстановки эта кнопка служит
+	# местом назначения для выбранного объекта.
+	if own_setup:
+		var reserve_destination: Button = _add_button(
+			list,
+			"Поместить выбранное\nв резерв",
+			_on_zone_clicked.bind(team, BattleModel.RESERVE),
+			selected_id == -1
+		)
+		reserve_destination.custom_minimum_size = Vector2(0, 46)
 
-			for index in range(start, mini(start + 3, entries.size())):
-				row.append(entries[index])
+	var reserve_squads: Array[BattleModel.SquadState] = model.reserve_squads(
+		team
+	)
 
-			lines.append(", ".join(row))
+	_add_label(
+		list,
+		"Отряды: %d" % reserve_squads.size(),
+		17
+	)
 
-	if _hide_officers(team):
-		lines.append("Офицеры: скрыто")
-	else:
-		var officers: Array[String] = []
+	if reserve_squads.is_empty():
+		_add_label(list, "В резерве нет отрядов.", 15)
 
-		for officer in model.officers_at(team, BattleModel.RESERVE):
-			var suffix: String = ""
+	for squad in reserve_squads:
+		var replacement_candidate: bool = (
+			model.phase == BattleModel.PHASE_REPLACEMENT
+			and model.replacement_team == team
+			and squad.id != model.replacement_excluded_id
+		)
 
-			if officer.is_commander:
-				suffix = " — командующий"
+		var commander_can_select: bool = (
+			commander != null
+			and commander.owner == team
+		)
 
-			officers.append(
-				"%s [%d]%s"
-				% [officer.title, officer.initiative, suffix]
+		var clickable: bool = (
+			own_setup
+			or replacement_candidate
+			or commander_can_select
+		)
+
+		var is_selected: bool = (
+			own_setup
+			and selected_kind == "squad"
+			and selected_id == squad.id
+		)
+
+		if (
+			commander_can_select
+			and selected_command_squad_id == squad.id
+		):
+			is_selected = true
+
+		var marker: String = ""
+
+		if is_selected:
+			marker = "✓ "
+
+		var text: String = (
+			"%s%s — %d\n%s"
+			% [
+				marker,
+				squad.title,
+				squad.strength,
+				squad.kind.display_name
+			]
+		)
+
+		if replacement_candidate:
+			text += "\nВыставить на замену"
+
+		elif (
+			model.phase == BattleModel.PHASE_REPLACEMENT
+			and model.replacement_team == team
+			and squad.id == model.replacement_excluded_id
+		):
+			text += "\nНедоступен для этой замены"
+
+		var button: Button = _add_button(
+			list,
+			text,
+			_on_reserve_squad_clicked.bind(team, squad.id),
+			not clickable
+		)
+		button.custom_minimum_size = Vector2(0, 62)
+		button.clip_text = true
+		button.toggle_mode = true
+		button.set_pressed_no_signal(is_selected)
+		button.tooltip_text = _squad_tooltip_text(squad)
+
+		_style_field_button(button, team)
+
+		if (
+			commander_can_select
+			and selected_command_squad_id == squad.id
+		):
+			_add_label(
+				list,
+				"Отряд выбран. Приказы атаки и отступления "
+				+ "доступны только отрядам на поле.",
+				14
 			)
 
-		if officers.is_empty():
-			lines.append("Офицеры: —")
-		else:
-			lines.append("Офицеры: " + ", ".join(officers))
+	_add_label(list, "Офицеры резерва", 17)
 
-	return "\n".join(lines)
+	if _hide_officers(team):
+		_add_label(list, "Скрыты.", 15)
+		return
 
+	var reserve_officers: Array[BattleModel.OfficerState] = model.officers_at(
+		team,
+		BattleModel.RESERVE
+	)
+
+	if reserve_officers.is_empty():
+		_add_label(list, "Нет.", 15)
+		return
+
+	var active_officer: BattleModel.OfficerState = model.current_officer()
+
+	for officer in reserve_officers:
+		var marker: String = ""
+
+		if (
+			active_officer != null
+			and active_officer.id == officer.id
+		):
+			marker = "▶ "
+
+		var suffix: String = ""
+
+		if officer.is_commander:
+			suffix = "\nКомандующий"
+
+		_add_label(
+			list,
+			"%s%s [%d]%s"
+			% [
+				marker,
+				officer.title,
+				officer.initiative,
+				suffix
+			],
+			15
+		)
+
+
+func _on_reserve_squad_clicked(
+	team: int,
+	squad_id: int
+) -> void:
+	# При расстановке нажатие выбирает отряд.
+	if model.is_setup():
+		if model.setup_team() == team:
+			_select_piece("squad", squad_id)
+
+		return
+
+	# При обязательной замене нажатие сразу
+	# выставляет выбранный резервный отряд.
+	if model.phase == BattleModel.PHASE_REPLACEMENT:
+		if team != model.replacement_team:
+			return
+
+		if squad_id == model.replacement_excluded_id:
+			return
+
+		_choose_replacement(squad_id)
+		return
+
+	# В ход командующего нажатие выбирает отряд.
+	_select_command_squad(team, squad_id)
 
 func _on_zone_clicked(team: int, zone: int) -> void:
 	if model.setup_team() != team:
 		return
 
 	if selected_id == -1:
-		notice = "Сначала выберите отряд или офицера справа."
+		notice = (
+			"Сначала выберите отряд или офицера "
+			+ "в панели расстановки под полем."
+		)
 		_refresh()
 		return
 
@@ -444,11 +859,76 @@ func _on_zone_clicked(team: int, zone: int) -> void:
 
 	_apply_result(error)
 
+func _active_commander() -> BattleModel.OfficerState:
+	if model.phase != BattleModel.PHASE_BATTLE:
+		return null
+
+	var officer: BattleModel.OfficerState = model.current_officer()
+
+	if officer == null:
+		return null
+
+	if not officer.is_commander:
+		return null
+
+	return officer
+
+
+func _select_command_squad(
+	team: int,
+	squad_id: int
+) -> void:
+	var commander: BattleModel.OfficerState = _active_commander()
+
+	if commander == null:
+		return
+
+	if commander.owner != team:
+		return
+
+	var squad: BattleModel.SquadState = model.get_squad(
+		team,
+		squad_id
+	)
+
+	if squad == null:
+		return
+
+	if squad.strength <= 0 or squad.zone == BattleModel.DESTROYED:
+		return
+
+	selected_command_squad_id = squad.id
+	notice = ""
+
+	_refresh()
+
+
+func _sync_command_selection() -> void:
+	var commander: BattleModel.OfficerState = _active_commander()
+
+	# Вне хода командующего его выбор не сохраняется.
+	if commander == null:
+		selected_command_squad_id = -1
+		return
+
+	if selected_command_squad_id == -1:
+		return
+
+	var squad: BattleModel.SquadState = model.get_squad(
+		commander.owner,
+		selected_command_squad_id
+	)
+
+	if squad == null:
+		selected_command_squad_id = -1
+		return
+
+	if squad.strength <= 0 or squad.zone == BattleModel.DESTROYED:
+		selected_command_squad_id = -1
 
 # ---------------------------
 # Панель действий
 # ---------------------------
-
 func _refresh_actions() -> void:
 	_clear_children(actions)
 
@@ -465,7 +945,8 @@ func _refresh_actions() -> void:
 		BattleModel.PHASE_FINISHED:
 			_add_label(
 				actions,
-				"Бой завершен. Для повторного запуска нажмите «Новый бой»."
+				"Бой завершен. Для повторного запуска "
+				+ "нажмите «Новый бой»."
 			)
 
 
@@ -474,14 +955,30 @@ func _build_setup_controls() -> void:
 
 	_add_label(
 		actions,
-		"Выберите объект, затем нажмите зону или резерв на своей половине."
+		"Расстановка: выберите объект ниже, затем нажмите "
+		+ "нужную зону. Для отправки в резерв используйте "
+		+ "кнопку в своей колонке резерва.",
+		15
 	)
 
-	_add_label(actions, "Отряды", 18)
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	actions.add_child(row)
+
+	# Отряды.
+	var squad_column: VBoxContainer = VBoxContainer.new()
+	squad_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	squad_column.size_flags_stretch_ratio = 2.0
+	squad_column.add_theme_constant_override("separation", 4)
+	row.add_child(squad_column)
+
+	_add_label(squad_column, "Отряды", 17)
 
 	var squad_grid: GridContainer = GridContainer.new()
-	squad_grid.columns = 3
-	actions.add_child(squad_grid)
+	squad_grid.columns = 6
+	squad_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	squad_grid.add_theme_constant_override("h_separation", 5)
+	squad_column.add_child(squad_grid)
 
 	for squad in model.players[team].squads:
 		var marker: String = ""
@@ -500,14 +997,25 @@ func _build_setup_controls() -> void:
 			],
 			_select_piece.bind("squad", squad.id)
 		)
-		
+		squad_button.custom_minimum_size = Vector2(90, 46)
+		squad_button.clip_text = true
 		squad_button.tooltip_text = _squad_tooltip_text(squad)
+		squad_button.add_theme_font_size_override("font_size", 14)
 
-	_add_label(actions, "Офицеры", 18)
+	# Офицеры.
+	var officer_column: VBoxContainer = VBoxContainer.new()
+	officer_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	officer_column.size_flags_stretch_ratio = 1.0
+	officer_column.add_theme_constant_override("separation", 4)
+	row.add_child(officer_column)
+
+	_add_label(officer_column, "Офицеры", 17)
 
 	var officer_grid: GridContainer = GridContainer.new()
 	officer_grid.columns = 3
-	actions.add_child(officer_grid)
+	officer_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	officer_grid.add_theme_constant_override("h_separation", 5)
+	officer_column.add_child(officer_grid)
 
 	for officer in model.players[team].officers:
 		var marker: String = ""
@@ -515,28 +1023,230 @@ func _build_setup_controls() -> void:
 		if selected_kind == "officer" and selected_id == officer.id:
 			marker = "✓ "
 
-		_add_button(
+		var officer_button: Button = _add_button(
 			officer_grid,
-			"%s%s [%d]" % [
+			"%s%s\nИнициатива: %d"
+			% [
 				marker,
 				officer.title,
 				officer.initiative
 			],
 			_select_piece.bind("officer", officer.id)
 		)
+		officer_button.custom_minimum_size = Vector2(90, 46)
+		officer_button.clip_text = true
+		officer_button.add_theme_font_size_override("font_size", 14)
 
-	_add_label(
-		actions,
-		"Заполните три зоны отрядами. "
-		+ "Оставьте ровно одного офицера в резерве."
-	)
+	# Подтверждение.
+	var confirm_column: VBoxContainer = VBoxContainer.new()
+	confirm_column.custom_minimum_size = Vector2(230, 0)
+	confirm_column.add_theme_constant_override("separation", 4)
+	row.add_child(confirm_column)
 
-	_add_button(
-		actions,
+	_add_label(confirm_column, "Один офицер — в резерве", 16)
+
+	var confirm_button: Button = _add_button(
+		confirm_column,
 		"Подтвердить расстановку",
 		_confirm_setup
 	)
+	confirm_button.custom_minimum_size = Vector2(0, 46)
+	confirm_button.add_theme_font_size_override("font_size", 14)
 
+func _build_commander_controls(
+	officer: BattleModel.OfficerState
+) -> void:
+	if selected_command_squad_id == -1:
+		_add_label(
+			actions,
+			"%s — командующий. "
+			% officer.title
+			+ "Нажмите собственный отряд, "
+			+ "чтобы выбрать его для приказа.",
+			16
+		)
+		return
+
+	var squad: BattleModel.SquadState = model.get_squad(
+		officer.owner,
+		selected_command_squad_id
+	)
+
+	if squad == null:
+		return
+
+	if squad.zone == BattleModel.RESERVE:
+		_add_label(
+			actions,
+			"Выбран %s в резерве. "
+			% squad.title
+			+ "Для атаки или отступления выберите "
+			+ "собственный отряд на поле.",
+			16
+		)
+		return
+
+	_add_label(
+		actions,
+		"Командующий выбрал %s. "
+		% squad.title
+		+ "Кнопки приказов находятся у этого отряда. "
+		+ "Нажатие на другой собственный отряд меняет выбор.",
+		16
+	)
+
+	_show_zone_orders(
+		officer.owner,
+		squad.zone
+	)
+
+func _show_zone_orders(team: int, zone: int) -> void:
+	var key: Vector2i = Vector2i(team, zone)
+
+	if not zone_order_rows.has(key):
+		return
+
+	var row: HBoxContainer = zone_order_rows[key] as HBoxContainer
+	_clear_children(row)
+
+	var squad: BattleModel.SquadState = model.squad_at(team, zone)
+
+	if squad == null:
+		return
+
+	var attack_disabled: bool = not _has_attack_target(team, zone)
+	var retreat_disabled: bool = model.reserve_squads(team).is_empty()
+
+	if team == BattleModel.ATTACKER:
+		_add_local_order_button(
+			row,
+			"← Отступить",
+			"retreat",
+			zone,
+			retreat_disabled
+		)
+
+		_add_horizontal_spacer(row)
+
+		_add_local_order_button(
+			row,
+			"Атаковать →",
+			"attack",
+			zone,
+			attack_disabled
+		)
+
+	else:
+		_add_local_order_button(
+			row,
+			"← Атаковать",
+			"attack",
+			zone,
+			attack_disabled
+		)
+
+		_add_horizontal_spacer(row)
+
+		_add_local_order_button(
+			row,
+			"Отступить →",
+			"retreat",
+			zone,
+			retreat_disabled
+		)
+
+
+func _add_local_order_button(
+	parent: HBoxContainer,
+	text: String,
+	action: String,
+	zone: int,
+	disabled: bool
+) -> void:
+	var button: Button = _add_button(
+		parent,
+		text,
+		_do_action.bind(action, zone),
+		disabled
+	)
+
+	# Свободное место занимает разделитель, а не кнопки.
+	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	button.custom_minimum_size = Vector2(128, 30)
+	button.add_theme_font_size_override("font_size", 14)
+
+	if action == "attack":
+		if disabled:
+			button.tooltip_text = "Нет допустимой цели для атаки."
+		else:
+			button.tooltip_text = "Отдать приказ атаковать."
+
+	elif action == "retreat":
+		if disabled:
+			button.tooltip_text = (
+				"Отступление невозможно: "
+				+ "в резерве нет другого отряда."
+			)
+		else:
+			button.tooltip_text = (
+				"Отступить и выбрать другой отряд "
+				+ "из резерва на замену."
+			)
+
+
+func _add_horizontal_spacer(parent: HBoxContainer) -> void:
+	var spacer: Control = Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(spacer)
+
+func _show_move_button(
+	officer: BattleModel.OfficerState,
+	destination: int
+) -> void:
+	var key: Vector2i = Vector2i(
+		officer.owner,
+		destination
+	)
+
+	if not zone_move_rows.has(key):
+		return
+
+	var row: HBoxContainer = zone_move_rows[key] as HBoxContainer
+
+	var button: Button = _add_button(
+		row,
+		"Перейти сюда: %s" % officer.title,
+		_move_officer.bind(destination)
+	)
+	button.custom_minimum_size = Vector2(0, 30)
+	button.add_theme_font_size_override("font_size", 14)
+
+	button.tooltip_text = (
+		"Переместить офицера из зоны «%s» в зону «%s». "
+		% [
+			BattleModel.ZONE_NAMES[officer.zone],
+			BattleModel.ZONE_NAMES[destination]
+		]
+		+ "Отряд остаётся на прежнем месте."
+	)
+
+func _has_attack_target(team: int, zone: int) -> bool:
+	if model.squad_at(team, zone) == null:
+		return false
+
+	var enemy: int = 1 - team
+
+	# В первую очередь — противник напротив.
+	if model.squad_at(enemy, zone) != null:
+		return true
+
+	# При пустой противоположной зоне фланг
+	# может атаковать вражеский центр.
+	if zone != BattleModel.CENTER:
+		return model.squad_at(enemy, BattleModel.CENTER) != null
+
+	return false
 
 func _select_piece(kind: String, piece_id: int) -> void:
 	selected_kind = kind
@@ -558,39 +1268,20 @@ func _confirm_setup() -> void:
 func _build_replacement_controls() -> void:
 	_add_label(
 		actions,
-		"%s: выберите отряд для зоны «%s»."
-		% [
-			model.players[model.replacement_team].title,
-			BattleModel.ZONE_NAMES[model.replacement_zone]
-		],
-		18
+		"%s: нажмите доступный отряд в своём резерве. "
+		% model.players[model.replacement_team].title
+		+ "Он займёт подсвеченную зону «%s»."
+		% BattleModel.ZONE_NAMES[model.replacement_zone],
+		17
 	)
 
 	if model.replacement_excluded_id != -1:
 		_add_label(
 			actions,
-			"Только что отступивший отряд нельзя вернуть этой заменой."
+			"Только что отступивший отряд "
+			+ "нельзя вернуть этой заменой.",
+			15
 		)
-
-	var candidates: Array[BattleModel.SquadState] = model.reserve_squads(
-		model.replacement_team,
-		model.replacement_excluded_id
-	)
-
-	for squad in candidates:
-		var button: Button = _add_button(
-			actions,
-			"%s — %s, численность %d\n%s"
-			% [
-				squad.title,
-				squad.kind.display_name,
-				squad.strength,
-				_squad_combat_text(squad)
-			],
-			_choose_replacement.bind(squad.id)
-		)
-
-		button.tooltip_text = _squad_tooltip_text(squad)
 
 
 func _choose_replacement(squad_id: int) -> void:
@@ -603,100 +1294,42 @@ func _build_battle_controls() -> void:
 	if officer == null:
 		return
 
+	if officer.is_commander:
+		_build_commander_controls(officer)
+		return
+
 	_add_label(
 		actions,
-		"%s, инициатива %d"
-		% [officer.title, officer.initiative],
-		19
+		"%s: приказы находятся в его зоне. "
+		% officer.title
+		+ "Кнопки перехода расположены в соседних зонах "
+		+ "и перемещают только офицера.",
+		16
 	)
 
-	if officer.is_commander:
-		_add_label(
-			actions,
-			"Командующий: выберите действие для любого собственного отряда."
-		)
+	var squad: BattleModel.SquadState = model.squad_at(
+		officer.owner,
+		officer.zone
+	)
 
-		for zone in range(3):
-			var squad: BattleModel.SquadState = model.squad_at(
-				officer.owner,
-				zone
-			)
-
-			if squad == null:
-				continue
-
-			_add_label(
-				actions,
-				"%s — %s (%d)"
-				% [
-					BattleModel.ZONE_NAMES[zone],
-					squad.title,
-					squad.strength
-				]
-			)
-
-			var row: HBoxContainer = HBoxContainer.new()
-			actions.add_child(row)
-
-			_add_button(
-				row,
-				"Атаковать",
-				_do_action.bind("attack", zone)
-			)
-
-			_add_button(
-				row,
-				"Отступать",
-				_do_action.bind("retreat", zone),
-				model.reserve_squads(officer.owner).is_empty()
-			)
-
-	else:
-		_add_label(
-			actions,
-			"Зона: %s." % BattleModel.ZONE_NAMES[officer.zone]
-		)
-
-		var squad: BattleModel.SquadState = model.squad_at(
+	if squad != null:
+		_show_zone_orders(
 			officer.owner,
 			officer.zone
 		)
-
-		var has_squad: bool = squad != null
-
-		_add_button(
+	else:
+		_add_label(
 			actions,
-			"Атаковать",
-			_do_action.bind("attack", officer.zone),
-			not has_squad
+			"В зоне активного офицера нет отряда. "
+			+ "Доступно перемещение офицера.",
+			15
 		)
 
-		_add_button(
-			actions,
-			"Отступать",
-			_do_action.bind("retreat", officer.zone),
-			not has_squad
-			or model.reserve_squads(officer.owner).is_empty()
-		)
+	for destination in range(3):
+		if absi(destination - officer.zone) != 1:
+			continue
 
-		_add_label(actions, "Перемещение офицера", 18)
-
-		for destination in range(3):
-			if absi(destination - officer.zone) != 1:
-				continue
-
-			_add_button(
-				actions,
-				"Перейти: %s" % BattleModel.ZONE_NAMES[destination],
-				_move_officer.bind(destination)
-			)
-
-		if not has_squad:
-			_add_label(
-				actions,
-				"В зоне нет отряда. Доступно перемещение офицера."
-			)
-
+		_show_move_button(officer, destination)
 
 func _do_action(action: String, zone: int) -> void:
 	_apply_result(model.perform_action(action, zone))
@@ -708,6 +1341,10 @@ func _move_officer(destination: int) -> void:
 
 func _apply_result(error: String) -> void:
 	notice = error
+
+	if error.is_empty():
+		selected_command_squad_id = -1
+
 	_refresh()
 
 
